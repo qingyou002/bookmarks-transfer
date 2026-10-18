@@ -17,10 +17,17 @@ from .models import MigrationError, Profile
 from .windows import private_dir
 
 
+def node_kind(node: dict) -> str:
+    return node.get("type", "bookmark" if "url" in node else "folder")
+
+
 def fingerprint(node: dict) -> str:
     def shape(n):
-        return [str(n["id"]), n.get("title", ""), n.get("url"), n.get("unmodifiable"),
-                [shape(c) for c in n.get("children", [])]]
+        value = [str(n["id"]), n.get("title", ""), n.get("url"), n.get("unmodifiable"),
+                 [shape(c) for c in n.get("children", [])]]
+        if node_kind(n) == "separator":
+            value.append("separator")
+        return value
     raw = json.dumps(shape(node), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -113,7 +120,8 @@ class StateStore:
 
 class Comparison:
     def __init__(self, source: dict, target: dict, source_key: str, target_key: str,
-                 state: dict | None = None):
+                 state: dict | None = None, *, target_browser: str = ""):
+        self.target_browser = target_browser
         self.source, self.target = copy.deepcopy(source), copy.deepcopy(target)
         self.profile_keys = {"source": source_key, "target": target_key}
         self.nodes, self.parents, self.paths = {}, {}, {}
@@ -151,7 +159,7 @@ class Comparison:
             right = right if right in self.nodes["target"] else None
             if left in self.by_id["source"] or right in self.by_id["target"]:
                 continue
-            if left and right and bool(self.nodes["source"][left].get("url")) != bool(self.nodes["target"][right].get("url")):
+            if left and right and node_kind(self.nodes["source"][left]) != node_kind(self.nodes["target"][right]):
                 continue
             if left or right:
                 pair(left, right, True)
@@ -174,14 +182,14 @@ class Comparison:
         for side in ("source", "target"):
             counts = defaultdict(int)
             for node_id, node in self.nodes[side].items():
-                if "url" not in node:
+                if node_kind(node) == "folder":
                     counts[self.paths[side][node_id]] += 1
             folder_paths[side] = counts
         def unambiguous_path(side, node_id):
             path = self.paths[side][node_id]
             return all(folder_paths[side][path[:i]] <= 1 for i in range(1, len(path) + 1))
         match(lambda s, i, n: self.paths[s][i] if unambiguous_path(s, i) else (s, i),
-              lambda n: "url" not in n)
+              lambda n: node_kind(n) == "folder")
         match(lambda s, i, n: (self.paths[s][i][:-1], n.get("url")) if
               unambiguous_path(s, i) else (s, i), lambda n: "url" in n)
         # Unique URLs can identify a first-run move/rename; duplicates cannot.
@@ -213,6 +221,8 @@ class Comparison:
         node = self.node(key, side)
         if node is None:
             return "（不存在）"
+        if node_kind(node) == "separator":
+            return " / ".join(self.paths[side][node["id"]][:-1] + ("（分隔线）",))
         path = " / ".join(self.paths[side][node["id"]]) or node.get("title", "书签栏")
         return path + ("  ·  " + node["url"] if "url" in node else "")
 
@@ -236,7 +246,7 @@ class Comparison:
             if reasons:
                 rows.append({"key": key, "label": "、".join(reasons),
                              "source": self.describe(key, "source"), "target": self.describe(key, "target")})
-            if left is not None and right is not None and "url" not in left:
+            if left is not None and right is not None and node_kind(left) == "folder":
                 l, r = self.children(key, "source"), self.children(key, "target")
                 common = set(l) & set(r)
                 if [i for i in l if i in common] != [i for i in r if i in common]:
@@ -289,9 +299,13 @@ class Comparison:
                                  "targetId": self.pairs[key]["target"]}
                 if "url" in node:
                     selected[key]["url"] = node["url"]
+                if node_kind(node) == "separator":
+                    if self.target_browser != "Firefox":
+                        raise MigrationError("目标浏览器不支持 Firefox 分隔线，请将分隔线设为采用目标后再执行迁移。")
+                    selected[key]["type"] = "separator"
         for key, node in selected.items():
             parent = node["parent"]
-            if parent != "root" and (parent not in selected or "url" in selected[parent]):
+            if parent != "root" and (parent not in selected or node_kind(selected[parent]) != "folder"):
                 raise MigrationError("保留的条目缺少文件夹；请先保留其父文件夹或取消该条目例外。")
             visited = {key}
             while parent != "root":
@@ -311,7 +325,7 @@ class Comparison:
             for child in order:
                 node = selected[child]
                 clean = {k: v for k, v in node.items() if k not in {"parent", "side"}}
-                if "url" not in clean:
+                if node_kind(clean) == "folder":
                     clean["children"] = build(child)
                 result.append(clean)
             return result

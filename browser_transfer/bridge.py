@@ -19,7 +19,13 @@ from .windows import private_dir, require_venv
 
 HOST_NAME = "com.local.browser_transfer"
 EXTENSION_IDS = {"Edge": "bajkcmfogmcaecohaiconmiokccmfnkp",
-                 "Chrome": "gpegieodopedlbcljgjcmjndjciadkla"}
+                 "Chrome": "gpegieodopedlbcljgjcmjndjciadkla",
+                 "Firefox": "browser-transfer@local.invalid"}
+HOST_PARTS = {"Edge": "Microsoft\\Edge", "Chrome": "Google\\Chrome", "Firefox": "Mozilla"}
+
+
+def host_manifest(browser: str) -> Path:
+    return RUNTIME / "native" / ("firefox-manifest.json" if browser == "Firefox" else "manifest.json")
 MAX_PAYLOAD = 64 * 1024 * 1024
 CHUNK_BYTES = 192 * 1024
 
@@ -130,7 +136,7 @@ class Broker:
             hello = json.loads(conn.recv_bytes(MAX_PAYLOAD))
             browser = hello.get("browser")
             if (hello.get("type") != "hello" or hello.get("run") != self.run or
-                    browser not in self.profiles or hello.get("profile") != self.profiles[browser].directory):
+                    browser not in self.profiles or hello.get("profile") != self.profiles[browser].connection_id):
                 return
             with self.lock:
                 if browser in self.clients:
@@ -219,41 +225,48 @@ def register_host() -> dict:
         raise MigrationError("项目路径含不支持的批处理字符，请移至普通路径。")
     launcher = root / "host.cmd"
     launcher.write_text(f'@echo off\n"{python}" "{PROJECT / "host_entry.py"}" %*\n', encoding="utf-8")
-    manifest = root / "manifest.json"
+    manifest = host_manifest("Chrome")
     write_json(manifest, {"name": HOST_NAME, "description": "Local Browser Transfer",
                           "path": str(launcher), "type": "stdio",
-                          "allowed_origins": [f"chrome-extension://{v}/" for v in EXTENSION_IDS.values()]})
+                          "allowed_origins": [f"chrome-extension://{EXTENSION_IDS[b]}/" for b in ("Edge", "Chrome")]})
+    firefox_manifest = host_manifest("Firefox")
+    write_json(firefox_manifest, {"name": HOST_NAME, "description": "Local Browser Transfer",
+                                 "path": str(launcher), "type": "stdio",
+                                 "allowed_extensions": [EXTENSION_IDS["Firefox"]]})
     for browser in EXTENSION_IDS:
-        part = "Microsoft\\Edge" if browser == "Edge" else "Google\\Chrome"
+        part = HOST_PARTS[browser]
         key = rf"Software\{part}\NativeMessagingHosts\{HOST_NAME}"
         with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE) as reg:
-            winreg.SetValueEx(reg, "", 0, winreg.REG_SZ, str(manifest))
+            winreg.SetValueEx(reg, "", 0, winreg.REG_SZ, str(host_manifest(browser)))
     return {b: str(PROJECT / "extensions" / b.lower()) for b in EXTENSION_IDS}
 
 
-def host_registered() -> bool:
+def host_registered(browsers=("Edge", "Chrome", "Firefox")) -> bool:
     if os.name != "nt":
         return False
     import winreg
-    expected = str(RUNTIME / "native/manifest.json")
-    for part in ("Microsoft\\Edge", "Google\\Chrome"):
+    for browser in dict.fromkeys(browsers):
+        expected = str(host_manifest(browser))
+        part = HOST_PARTS[browser]
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"Software\{part}\NativeMessagingHosts\{HOST_NAME}") as key:
                 if winreg.QueryValueEx(key, "")[0] != expected:
                     return False
         except OSError:
             return False
-    return Path(expected).is_file()
+        if not Path(expected).is_file():
+            return False
+    return True
 
 
 def unregister_host() -> None:
     import winreg
-    for part in ("Microsoft\\Edge", "Google\\Chrome"):
+    for browser, part in HOST_PARTS.items():
         name = rf"Software\{part}\NativeMessagingHosts\{HOST_NAME}"
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, name) as key:
                 value = winreg.QueryValueEx(key, "")[0]
-            if value == str(RUNTIME / "native/manifest.json"):
+            if value == str(host_manifest(browser)):
                 winreg.DeleteKey(winreg.HKEY_CURRENT_USER, name)
         except FileNotFoundError:
             pass
@@ -270,14 +283,20 @@ def _read_exact(stream, size: int) -> bytes:
 
 
 def native_main() -> None:
-    # argv[1] is supplied by the browser and must be one of the packaged origins.
-    origins = {f"chrome-extension://{v}/": b for b, v in EXTENSION_IDS.items()}
-    if len(sys.argv) < 2 or sys.argv[1] not in origins:
+    # Chromium passes origin; Firefox passes native manifest path followed by add-on ID.
+    origins = {f"chrome-extension://{EXTENSION_IDS[b]}/": b for b in ("Edge", "Chrome")}
+    browser = origins.get(sys.argv[1]) if len(sys.argv) >= 2 else None
+    if browser is None and len(sys.argv) >= 3 and sys.argv[2] == EXTENSION_IDS["Firefox"]:
+        try:
+            if Path(sys.argv[1]).resolve() == host_manifest("Firefox").resolve():
+                browser = "Firefox"
+        except (OSError, ValueError):
+            return
+    if browser is None:
         return
     import msvcrt
     msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
     msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
-    browser = origins[sys.argv[1]]
     conn = None
     try:
         session = json.loads((RUNTIME / "session.json").read_text(encoding="utf-8"))

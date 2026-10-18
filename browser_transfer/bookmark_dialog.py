@@ -14,7 +14,7 @@ def bar_label(bar):
 def fill_tree(widget, nodes, parent="", *, desired=False):
     for node in nodes:
         node_id = node["key"] if desired else node["id"]
-        widget.insert(parent, "end", iid=node_id, text=node.get("title", ""),
+        widget.insert(parent, "end", iid=node_id, text="（分隔线）" if node.get("type") == "separator" else node.get("title", ""),
                       values=(node.get("url", ""),), open=True)
         fill_tree(widget, node.get("children", []), node_id, desired=desired)
 
@@ -38,8 +38,10 @@ def tree_box(parent, title):
 
 
 class BarSelectionDialog(tk.Toplevel):
-    def __init__(self, parent, request, reply):
+    def __init__(self, parent, request, reply, *, window_controls=None):
         super().__init__(parent)
+        if window_controls:
+            window_controls(self)
         self.title("选择参与比较的书签栏")
         self.transient(parent)
         self.resizable(False, False)
@@ -63,8 +65,11 @@ class BarSelectionDialog(tk.Toplevel):
 
 
 class BookmarkCompareDialog(tk.Toplevel):
-    def __init__(self, parent, request, reply):
+    def __init__(self, parent, request, reply, *, window_controls=None):
         super().__init__(parent)
+        self.window_controls = window_controls
+        if window_controls:
+            window_controls(self)
         self.comparison = request["comparison"]
         self.reply = reply
         self.choices = {}
@@ -121,7 +126,7 @@ class BookmarkCompareDialog(tk.Toplevel):
         buttons = ttk.Frame(box)
         buttons.pack(fill="x", pady=(12, 0))
         ttk.Button(buttons, text="预览目标结果", command=self.preview).pack(side="left")
-        self.apply_button = ttk.Button(buttons, text="应用所选变化", command=self.apply)
+        self.apply_button = ttk.Button(buttons, text="执行迁移", command=self.apply)
         self.apply_button.pack(side="left", padx=10)
         ttk.Button(buttons, text="取消迁移", command=lambda: reply("cancel")).pack(side="right")
         self.refresh()
@@ -181,6 +186,10 @@ class BookmarkCompareDialog(tk.Toplevel):
         except MigrationError:
             return
         window = tk.Toplevel(self)
+        window.transient(self)
+        window.attributes("-topmost", self.attributes("-topmost"))
+        if self.window_controls:
+            self.window_controls(window)
         window.title("应用后的目标主书签栏")
         window.geometry("800x500")
         frame, tree = tree_box(window, "目标书签栏预览")

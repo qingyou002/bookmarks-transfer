@@ -10,14 +10,32 @@ from datetime import datetime
 from pathlib import Path
 
 from .database import connect, integrity
-from .models import MigrationError, Profile, RUNTIME
+from .models import BROWSERS, MigrationError, Profile, RUNTIME
 from .windows import dpapi, private_dir
 
 BOOKMARK_FILES = tuple(name + suffix for name in (
     "Bookmarks", "AccountBookmarks", "EncryptedBookmarks", "EncryptedAccountBookmarks",
     "EncryptedBookmarks2", "EncryptedAccountBookmarks2") for suffix in ("", ".bak"))
-SQLITE_FILES = frozenset({"History", "Web Data", "Login Data", "Login Data For Account"})
-ALLOWED_FILES = frozenset(BOOKMARK_FILES) | SQLITE_FILES
+FIREFOX_BOOKMARK_FILES = ("places.sqlite",)
+# Password files remain allowed only for restoring older backups and saving rollback copies.
+SQLITE_FILES = frozenset({"History", "Web Data", "Login Data", "Login Data For Account",
+                          "places.sqlite", "key4.db"})
+ALLOWED_FILES = frozenset(BOOKMARK_FILES) | SQLITE_FILES | {"logins.json"}
+
+
+def allowed_files(browser: str) -> frozenset[str]:
+    return frozenset({"places.sqlite", "key4.db", "logins.json"}) if browser == "Firefox" else (
+        frozenset(BOOKMARK_FILES) | {"History", "Web Data", "Login Data", "Login Data For Account"})
+
+
+def bookmark_files(browser: str) -> tuple[str, ...]:
+    return FIREFOX_BOOKMARK_FILES if browser == "Firefox" else BOOKMARK_FILES
+
+
+def migration_files(browser: str, items: list[str]) -> list[str]:
+    files = {"bookmarks": bookmark_files(browser), "cookies": (),
+             "history": ("History",), "autofill": ("Web Data",)}
+    return list(dict.fromkeys(file for item in items for file in files[item]))
 
 
 def write_json(path: Path, data: dict) -> None:
@@ -58,7 +76,7 @@ class Backup:
                     "created": datetime.now().isoformat(timespec="seconds")}
         backup = cls(directory, manifest)
         for name in files:
-            if name not in ALLOWED_FILES:
+            if target.browser not in BROWSERS or name not in allowed_files(target.browser):
                 raise MigrationError("不支持的备份文件。")
             guard()
             original = target.path / name
@@ -81,8 +99,11 @@ class Backup:
         if data.get("version") != 1 or not set(data.get("files", {})) <= ALLOWED_FILES:
             raise MigrationError("备份清单格式不受支持。")
         profile = Profile.from_dict(data["target"])
-        if profile.browser not in {"Edge", "Chrome"} or Path(profile.directory).name != profile.directory:
+        if (profile.browser not in BROWSERS or not profile.user_data.is_absolute() or
+                profile.directory in {"", ".", ".."} or Path(profile.directory).name != profile.directory):
             raise MigrationError("备份配置路径无效。")
+        if not set(data["files"]) <= allowed_files(profile.browser):
+            raise MigrationError("备份文件与目标浏览器不匹配。")
         backup = cls(directory, data)
         backup.verify()
         return backup

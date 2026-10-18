@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from browser_transfer.gui import App
 from browser_transfer.bookmarks import Comparison
 from browser_transfer.bookmark_dialog import BookmarkCompareDialog, BarSelectionDialog
+from browser_transfer.models import ITEMS
 
 root = tk.Tk()
 app = App(root)
@@ -20,7 +21,7 @@ app.direction.set("Chrome")
 app._direction_changed()
 source, target = app._profiles()
 assert (source.browser, target.browser) == ("Chrome", "Edge")
-assert len(app.table.get_children()) == 5
+assert len(app.table.get_children()) == len(ITEMS)
 assert all(variable.get() for variable in app.selected.values())
 assert root.winfo_width() >= 800
 assert app.start_button.winfo_ismapped()
@@ -149,7 +150,7 @@ for can_force in (False, True):
     labels = [b.cget("text") for b in descendants(app.prompt_window) if b.winfo_class() == "TButton"]
     assert ("强制结束剩余进程" in labels) == can_force
     app.prompt_reply("cancel")
-print(json.dumps({"gui": "passed", "direction_selection": "both", "rows": 5,
+print(json.dumps({"gui": "passed", "direction_selection": "both", "rows": len(ITEMS),
                   "size": [root.winfo_width(), root.winfo_height()], "bookmark_dialog": "passed",
                   "bar_selection": "passed", "close_dialog": "passed", "screenshot": str(screenshot)}, ensure_ascii=False))
 root.destroy()

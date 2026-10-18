@@ -48,9 +48,13 @@ class WireAssembler {
 
 function cookieKey(cookie) {
   const partition = cookie.partitionKey;
-  return JSON.stringify([cookie.domain, cookie.path || "/", cookie.name,
+  const key = [cookie.domain, cookie.path || "/", cookie.name,
     partition ? partition.topLevelSite : null,
-    partition ? Boolean(partition.hasCrossSiteAncestor) : null]);
+    partition ? Boolean(partition.hasCrossSiteAncestor) : null];
+  // Keep ordinary/Chromium identities compatible with older snapshots.
+  if (cookie.firstPartyDomain) key.push(cookie.firstPartyDomain);
+  if (cookie.storeId?.startsWith("firefox-") && cookie.storeId !== "firefox-default") key.push(cookie.storeId);
+  return JSON.stringify(key);
 }
 
 function cookieDetails(cookie, expirationOverride) {

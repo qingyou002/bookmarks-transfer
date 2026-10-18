@@ -1,4 +1,3 @@
-import csv
 import json
 import os
 import sqlite3
@@ -10,11 +9,10 @@ from unittest.mock import patch
 
 from browser_transfer.backup import BOOKMARK_FILES, Backup, snapshot_database
 from browser_transfer.models import MigrationError, Profile
-from browser_transfer.passwords import cleanup, csv_batches
 from .fixtures import history
 
 
-class BackupPasswordTests(unittest.TestCase):
+class BackupTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -106,29 +104,3 @@ class BackupPasswordTests(unittest.TestCase):
         self.assertNotIn(b"unique-test-secret", raw)
         self.assertEqual(backup.read_cookies()["before"], values)
         backup.verify()
-
-    def test_password_csv_quotes_unicode_and_batches(self):
-        original = self.root / "outside.csv"
-        with original.open("w", encoding="utf-8-sig", newline="") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(["name", "url", "username", "password"])
-            for i in range(3001):
-                writer.writerow(["测试", f"https://{i}.example.invalid/", "name,with,commas", 'pass"word\nline'])
-        directory = self.root / "run-test"
-        batches, counts = csv_batches(original, directory)
-        self.assertEqual(len(batches), 2)
-        self.assertEqual(counts.added, 3001)
-        with batches[0].open(encoding="utf-8", newline="") as stream:
-            rows = list(csv.DictReader(stream))
-        self.assertEqual(rows[0]["password"], 'pass"word\nline')
-        self.assertEqual(rows[0]["name"], "测试")
-        cleanup(directory)
-        self.assertFalse(directory.exists())
-        self.assertTrue(original.exists())
-
-    def test_password_missing_headers_generates_no_import(self):
-        original = self.root / "bad.csv"
-        original.write_text("url,username\nhttps://example.invalid/,user", encoding="utf-8")
-        with self.assertRaises(MigrationError):
-            csv_batches(original, self.root / "run-bad")
-        self.assertFalse(list((self.root / "run-bad").glob("*.csv")))

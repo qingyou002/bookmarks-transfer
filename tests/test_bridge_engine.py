@@ -225,13 +225,6 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(report["results"]["history"]["status"], "success")
         self.assertEqual(report["results"]["autofill"]["status"], "failed")
 
-    def test_password_skipped_not_reported_as_success(self):
-        def prompt(request):
-            return "skip" if request["kind"] == "password_export" else "continue"
-        report = Engine(prompt=prompt).migrate(self.chrome, self.edge, ["passwords"])
-        self.assertEqual(report["results"]["passwords"]["status"], "skipped")
-        self.assertFalse(list((self.root / "runtime/tmp").glob("run-*/*.csv")))
-
     def setup_bars(self):
         BarBroker.calls, BarBroker.stale, BarBroker.partial = [], False, False
         BarBroker.bars = {"Edge": [{"id": "1", "title": "bar", "children": [

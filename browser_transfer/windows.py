@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import configparser
 from ctypes import wintypes
 import json
 import os
@@ -9,9 +10,12 @@ import sys
 import time
 from pathlib import Path
 
-from .models import MigrationError, Profile
+from .models import BROWSERS, MigrationError, Profile
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+BROWSER_IMAGES = {"Edge": "msedge.exe", "Chrome": "chrome.exe", "Firefox": "firefox.exe"}
+EXTENSION_PAGES = {"Edge": "edge://extensions", "Chrome": "chrome://extensions",
+                   "Firefox": "about:debugging#/runtime/this-firefox"}
 
 
 def discover() -> dict[str, list[Profile]]:
@@ -28,7 +32,7 @@ def discover() -> dict[str, list[Profile]]:
                    pf86 / "Google/Chrome/Application/chrome.exe",
                    base / "Google/Chrome/Application/chrome.exe"],
     }
-    result = {"Edge": [], "Chrome": []}
+    result = {browser: [] for browser in BROWSERS}
     for kind, root in roots.items():
         if not root.is_dir():
             continue
@@ -44,6 +48,44 @@ def discover() -> dict[str, list[Profile]]:
                 info = names.get(path.name, {})
                 result[kind].append(Profile(kind, root, path.name, exe,
                                            info.get("name", path.name)))
+    firefox_root = Path(os.environ.get("APPDATA", "")) / "Mozilla/Firefox"
+    firefox_candidates = [pf / "Mozilla Firefox/firefox.exe", pf86 / "Mozilla Firefox/firefox.exe",
+                          base / "Mozilla Firefox/firefox.exe"]
+    firefox_exe = next((p for p in firefox_candidates if p.is_file()), None)
+    found = {}
+    ini = configparser.ConfigParser(interpolation=None)
+    try:
+        ini.read(firefox_root / "profiles.ini", encoding="utf-8-sig")
+        default_paths = {ini.get(section, "Default", fallback="") for section in ini.sections()
+                         if section.startswith("Install")}
+        for section in ini.sections():
+            if not section.startswith("Profile"):
+                continue
+            raw = ini.get(section, "Path", fallback="")
+            if not raw:
+                continue
+            path = Path(raw)
+            if ini.get(section, "IsRelative", fallback="1") == "1":
+                path = firefox_root / path
+            elif not path.is_absolute():
+                continue
+            path = path.resolve()
+            if not path.is_dir():
+                continue
+            default = raw in default_paths or ini.get(section, "Default", fallback="0") == "1"
+            found[str(path).casefold()] = (Profile("Firefox", path.parent, path.name, firefox_exe,
+                                                  ini.get(section, "Name", fallback=path.name)), default)
+    except (OSError, UnicodeError, configparser.Error):
+        pass
+    folder = firefox_root / "Profiles"
+    if folder.is_dir():
+        for path in folder.iterdir():
+            if path.is_dir() and (path / "places.sqlite").is_file():
+                path = path.resolve()
+                found.setdefault(str(path).casefold(),
+                                 (Profile("Firefox", path.parent, path.name, firefox_exe, path.name), False))
+    result["Firefox"] = [profile for profile, _ in sorted(found.values(),
+                          key=lambda pair: (not pair[1], pair[0].display_name.casefold(), str(pair[0].path)))]
     return result
 
 
@@ -84,11 +126,11 @@ def _session(kernel, pid: int) -> int:
     return session.value
 
 
-def browser_processes(browsers=("Edge", "Chrome")) -> dict[str, list[int]]:
+def browser_processes(browsers=BROWSERS) -> dict[str, list[int]]:
     """Enumerate exact browser images in this logon session, including background processes."""
     kernel = _kernel()
     current = _session(kernel, kernel.GetCurrentProcessId())
-    images = {"msedge.exe": "Edge", "chrome.exe": "Chrome"}
+    images = {image: browser for browser, image in BROWSER_IMAGES.items()}
     result = {browser: [] for browser in dict.fromkeys(browsers)}
     handle = kernel.CreateToolhelp32Snapshot(2, 0)
     if handle == ctypes.c_void_p(-1).value:
@@ -153,7 +195,7 @@ def _terminate_browser(pid: int, browser: str) -> None:
         name, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
         if not kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)):
             raise MigrationError("无法验证浏览器进程，未结束该进程。")
-        expected = {"Edge": "msedge.exe", "Chrome": "chrome.exe"}[browser]
+        expected = BROWSER_IMAGES[browser]
         if Path(name.value).name.casefold() != expected:
             raise MigrationError("进程身份发生变化，未结束该进程。")
         if _session(kernel, pid) != _session(kernel, kernel.GetCurrentProcessId()):
@@ -164,9 +206,9 @@ def _terminate_browser(pid: int, browser: str) -> None:
         kernel.CloseHandle(handle)
 
 
-def close_browser_processes(browsers=("Edge", "Chrome"), *, force=False,
+def close_browser_processes(browsers=BROWSERS, *, force=False,
                             cancelled=None, timeout=10) -> dict[str, int]:
-    """Caller must obtain a separate explicit action before passing force=True."""
+    """Caller must explicitly confirm saving work before passing force=True."""
     processes = browser_processes(browsers)
     if force:
         for browser, pids in processes.items():
@@ -178,9 +220,16 @@ def close_browser_processes(browsers=("Edge", "Chrome"), *, force=False,
         _request_window_close({pid for pids in processes.values() for pid in pids})
     deadline = time.monotonic() + timeout
     while True:
-        remaining = {b: len(p) for b, p in browser_processes(browsers).items()}
+        processes = browser_processes(browsers)
+        remaining = {b: len(p) for b, p in processes.items()}
         if not any(remaining.values()) or time.monotonic() >= deadline:
             return remaining
+        if force:
+            for browser, pids in processes.items():
+                for pid in pids:
+                    if cancelled is not None and cancelled.is_set():
+                        return remaining
+                    _terminate_browser(pid, browser)
         if cancelled is not None:
             if cancelled.wait(0.2):
                 return remaining
@@ -196,8 +245,11 @@ def assert_closed(*profiles: Profile) -> None:
 def launch(profile: Profile, url: str | None = None) -> None:
     if not profile.executable or not profile.executable.is_file():
         raise MigrationError(f"找不到 {profile.browser} 可执行文件。")
-    args = [str(profile.executable), f"--user-data-dir={profile.user_data}",
-            f"--profile-directory={profile.directory}"]
+    if profile.browser == "Firefox":
+        args = [str(profile.executable), "-no-remote", "-profile", str(profile.path.resolve())]
+    else:
+        args = [str(profile.executable), f"--user-data-dir={profile.user_data}",
+                f"--profile-directory={profile.directory}"]
     if url:
         args.append(url)
     subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

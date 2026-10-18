@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .bridge import host_registered, register_host, unregister_host
 from .engine import Engine, safe_error
-from .models import ITEMS, PROJECT, Profile, RUNTIME
+from .models import BROWSERS, ITEMS, MigrationError, PROJECT, Profile, RUNTIME, supported_items
 from .windows import discover, require_venv
 
 
@@ -19,7 +19,7 @@ def environment() -> dict:
             "native_host_registered": host_registered(),
             "profiles": {b: [p.to_dict() for p in values] for b, values in profiles.items()},
             "extensions": {b: str(PROJECT / "extensions" / b.lower()) for b in profiles},
-            "stale_password_directories": len(list((RUNTIME / "tmp").glob("run-*")))}
+            "legacy_export_directories": len(list((RUNTIME / "tmp").glob("run-*")))}
 
 
 def console_prompt(request: dict) -> str | dict:
@@ -27,11 +27,14 @@ def console_prompt(request: dict) -> str | dict:
     if request["kind"] == "close":
         if request.get("remaining") is not None:
             print("剩余进程：", "；".join(f"{b} {n}" for b, n in request["remaining"].items()))
-        options = "c 正常关闭；y 已手动退出，检查并继续；q 取消"
-        if request.get("can_force"):
-            options += "；f 强制结束剩余进程"
-        answer = input(options + "：").strip().lower()
-        return "close_normal" if answer == "c" else "close_force" if answer == "f" and request.get("can_force") else "continue" if answer == "y" else "cancel"
+        answer = input("已保存工作，强制关闭并继续请输入 f；其他输入取消：").strip().lower()
+        return "close_force" if answer == "f" else "cancel"
+    if request["kind"] == "firefox_connect":
+        print("所选配置：", request["profile_path"])
+        print("临时扩展文件：", request["extension"])
+        print("连接参数：", request["connection"])
+        answer = input("在扩展连接页完成连接后输入 y 继续；其他输入取消：").strip().lower()
+        return "continue" if answer == "y" else "cancel"
     if request["kind"] == "bookmark_bars":
         answer = {}
         for side in ("source", "target"):
@@ -71,7 +74,7 @@ def console_prompt(request: dict) -> str | dict:
             except Exception as exc:
                 valid = False
                 print(safe_error(exc))
-            value = input("s/t 整栏采用来源/目标；编号+s/t/b 设置例外/跟随基准，如 1t；y 应用；q 取消：").strip().lower()
+            value = input("s/t 整栏采用来源/目标；编号+s/t/b 设置例外/跟随基准，如 1t；y 执行迁移；q 取消：").strip().lower()
             if value == "q":
                 return "cancel"
             if value == "y" and valid:
@@ -89,14 +92,6 @@ def console_prompt(request: dict) -> str | dict:
                     decision["choices"].pop(key, None)
                 else:
                     decision["choices"][key] = "source" if value[-1] == "s" else "target"
-    if request["kind"] == "password_export":
-        print("建议导出路径：", request["file"])
-        answer = input("输入 CSV 路径；s 跳过；q 取消：").strip().strip('"')
-        return "skip" if answer.lower() == "s" else "cancel" if answer.lower() == "q" else answer
-    if request["kind"] == "password_confirm":
-        print(f"第 {request['batch']}/{request['total']} 批：{request['file']}")
-        answer = input("确认官方导入完成请输入 done；s 跳过；q 取消：").strip().lower()
-        return "done" if answer == "done" else "skip" if answer == "s" else "cancel"
     answer = input("完成提示中的操作后输入 y 继续；其他输入取消：").strip().lower()
     return "continue" if answer == "y" else "cancel"
 
@@ -105,16 +100,16 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Windows Edge ↔ Chrome 本机迁移工具")
+    parser = argparse.ArgumentParser(description="Windows Edge / Chrome / Firefox 本机迁移工具")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("gui", "check", "setup", "uninstall"):
         sub.add_parser(name)
     migrate = sub.add_parser("migrate")
-    migrate.add_argument("--from", dest="source", choices=("Edge", "Chrome"), default="Edge")
-    migrate.add_argument("--to", dest="target", choices=("Edge", "Chrome"), default=None)
-    migrate.add_argument("--source-profile", default="Default")
-    migrate.add_argument("--target-profile", default="Default")
-    migrate.add_argument("--items", nargs="+", choices=ITEMS, default=list(ITEMS))
+    migrate.add_argument("--from", dest="source", choices=BROWSERS, default="Edge")
+    migrate.add_argument("--to", dest="target", choices=BROWSERS, default=None)
+    migrate.add_argument("--source-profile", default=None, help="配置目录名或完整路径；省略时使用默认配置")
+    migrate.add_argument("--target-profile", default=None, help="配置目录名或完整路径；省略时使用默认配置")
+    migrate.add_argument("--items", nargs="+", choices=ITEMS, default=None)
     migrate.add_argument("--bookmarks-mode", choices=("bar", "archive"), default="bar")
     restore = sub.add_parser("restore")
     restore.add_argument("backup", type=Path)
@@ -128,7 +123,7 @@ def main(argv=None) -> int:
             print(json.dumps(environment(), ensure_ascii=False, indent=2))
         elif args.command == "setup":
             print(json.dumps(register_host(), ensure_ascii=False, indent=2))
-            print("本机通信已注册。请在两边扩展页面启用开发人员模式，加载各自目录。")
+            print("本机通信已注册。Edge / Chrome 开启扩展开发人员模式并加载各自目录；Firefox 在 about:debugging 临时加载 manifest.json。")
         elif args.command == "uninstall":
             unregister_host()
             print("本工具的 Native Messaging 注册已移除；备份保留。请手动卸载浏览器扩展。")
@@ -143,13 +138,25 @@ def main(argv=None) -> int:
             else:
                 kinds = discover()
                 target = args.target or ("Chrome" if args.source == "Edge" else "Edge")
-                def find(browser: str, directory: str) -> Profile:
-                    match = next((p for p in kinds[browser] if p.directory == directory), None)
-                    if match is None:
-                        raise ValueError("profile-not-found")
-                    return match
+                available = supported_items(args.source, target)
+                items = list(available) if args.items is None else args.items
+                if not set(items) <= set(available):
+                    raise MigrationError("Firefox 本版仅支持收藏夹和 Cookie 互传，暂不支持历史、地址与联系方式。")
+                def find(browser: str, directory: str | None) -> Profile:
+                    profiles = kinds[browser]
+                    if directory is None:
+                        match = next((p for p in profiles if p.directory == "Default"), None) if browser != "Firefox" else None
+                        if match is not None:
+                            return match
+                        if profiles:
+                            return profiles[0]
+                    matches = [p for p in profiles if directory is not None and
+                               (p.directory == directory or str(p.path).casefold() == directory.casefold())]
+                    if len(matches) != 1:
+                        raise MigrationError(f"未找到唯一的 {browser} 配置，请指定完整配置路径。")
+                    return matches[0]
                 report = engine.migrate(find(args.source, args.source_profile),
-                                        find(target, args.target_profile), args.items,
+                                        find(target, args.target_profile), items,
                                         bookmarks_mode=args.bookmarks_mode)
             print(json.dumps(report, ensure_ascii=False, indent=2))
             if any(r["status"] in {"failed", "partial", "cancelled", "skipped"}
@@ -157,7 +164,7 @@ def main(argv=None) -> int:
                 return 2
         return 0
     except KeyboardInterrupt:
-        print("\n已中断。请查看最近的备份和结果；下次启动会检查残留密码 CSV。")
+        print("\n已中断。请查看最近的备份和结果。")
         return 130
     except Exception as exc:
         print(safe_error(exc))

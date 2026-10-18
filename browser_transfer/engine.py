@@ -2,17 +2,15 @@ from __future__ import annotations
 
 import json
 import threading
-import uuid
 from pathlib import Path
 from urllib.parse import urlencode
 
-from .backup import BOOKMARK_FILES, Backup, write_json
+from .backup import Backup, bookmark_files, migration_files, write_json
 from .bookmarks import Comparison, StateStore, fingerprint, select_bar
 from .bridge import Broker, EXTENSION_IDS, RunLock, host_registered
 from .database import merge_autofill, merge_history
-from .models import Cancelled, Counts, ITEMS, LABELS, MigrationError, Profile, RUNTIME, Result
-from .passwords import cleanup, csv_batches
-from .windows import assert_closed, browser_processes, close_browser_processes, launch, private_dir
+from .models import Cancelled, Counts, ITEMS, LABELS, MigrationError, Profile, PROJECT, RUNTIME, Result, supported_items
+from .windows import EXTENSION_PAGES, assert_closed, browser_processes, close_browser_processes, launch, private_dir
 
 
 def safe_error(exc: BaseException) -> str:
@@ -44,26 +42,25 @@ class Engine:
             self.check_cancel()
         return answer
 
-    def close_browsers(self, profiles: list[Profile], *, initial_action=None):
+    def close_browsers(self, profiles: list[Profile]):
         browsers = list(dict.fromkeys(p.browser for p in profiles))
         remaining = None
-        can_force = False
         while True:
             self.check_cancel()
-            if initial_action == "close_normal":
-                answer, initial_action = initial_action, None
-            else:
-                answer = self.ask("close", "请先保存正在编辑的内容。关闭操作会处理当前 Windows 会话中 " +
-                         "、".join(browsers) + " 的所有配置窗口及后台进程。先正常关闭；仍有进程时可另点“强制结束剩余进程”。",
-                         profiles=[p.to_dict() for p in profiles], remaining=remaining, can_force=can_force)
+            if not any(browser_processes(browsers).values()):
+                assert_closed(*profiles)
+                return
+            answer = self.ask("close", "请先保存浏览器中未完成的工作！\n确认后将直接强制结束当前 Windows 会话中 " +
+                              "、".join(browsers) + " 的所有配置窗口及后台进程，未保存的内容可能丢失。",
+                              profiles=[p.to_dict() for p in profiles], remaining=remaining)
+            if answer != "close_force":
+                raise Cancelled("未确认保存工作，已停止后续步骤。")
             try:
-                if answer == "close_normal" or (answer == "close_force" and can_force):
-                    self.event("正在" + ("强制结束剩余浏览器进程。" if answer == "close_force" else "请求正常关闭浏览器，最多等待 10 秒。"))
-                    remaining = close_browser_processes(browsers, force=answer == "close_force",
-                                                        cancelled=self.cancelled)
-                    self.check_cancel()
-                    can_force = bool(any(remaining.values()))
-                    self.event("剩余进程：" + "；".join(f"{b} {n}" for b, n in remaining.items()))
+                self.check_cancel()
+                self.event("正在强制结束已确认的浏览器进程。")
+                remaining = close_browser_processes(browsers, force=True, cancelled=self.cancelled)
+                self.check_cancel()
+                self.event("剩余进程：" + "；".join(f"{b} {n}" for b, n in remaining.items()))
                 assert_closed(*profiles)
                 return
             except MigrationError as exc:
@@ -72,15 +69,13 @@ class Engine:
                 self.event(str(exc))
                 try:
                     remaining = {b: len(pids) for b, pids in browser_processes(browsers).items()}
-                    if answer == "close_normal":
-                        can_force = bool(any(remaining.values()))
                 except MigrationError:
-                    remaining, can_force = None, False
+                    remaining = None
 
     def prepare_bookmark_bar(self, source: Profile, target: Profile) -> dict:
         for profile in (source, target):
             if self.bridge_info.get(profile.browser, {}).get("bookmarkBarVersion") != 1:
-                raise MigrationError(f"请在 {profile.browser} 的扩展页面重新加载本工具 0.2.0 扩展，然后重试主书签栏比较。")
+                raise MigrationError(f"请在 {profile.browser} 的扩展页面重新加载本工具 0.3.0 扩展，然后重试主书签栏比较。")
         left = self.broker.rpc(source.browser, "bookmarks_bar_export")
         right = self.broker.rpc(target.browser, "bookmarks_bar_export")
         if not left.get("bars") or not right.get("bars"):
@@ -97,7 +92,7 @@ class Engine:
         store = StateStore(RUNTIME / "bookmark-state")
         key = store.key(source, target, source_bar["id"], target_bar["id"])
         state = store.read(key)
-        comparison = Comparison(source_bar, target_bar, source.key, target.key, state)
+        comparison = Comparison(source_bar, target_bar, source.key, target.key, state, target_browser=target.browser)
         decision = self.ask("bookmark_compare", "选择整栏基准，再设置需要保留的逐项例外。应用只修改目标主书签栏。",
                             comparison=comparison, source_browser=source.browser, target_browser=target.browser)
         if not isinstance(decision, dict):
@@ -125,29 +120,68 @@ class Engine:
         return Result("success", counts, "已按确认的选择更新目标主书签栏。")
 
     def open_bridges(self, profiles: list[Profile]):
-        if not host_registered():
+        if not host_registered([p.browser for p in profiles]):
             raise MigrationError("尚未注册本机通信，请先点击“扩展设置”或执行 setup 命令。")
         if self.broker is None:
+            firefox = next((p for p in profiles if p.browser == "Firefox"), None)
+            if firefox is not None:
+                # Start the selected profile in an isolated instance, never reuse another profile's window.
+                self.close_browsers([firefox])
             self.broker = Broker(profiles, self.cancelled)
         for profile in profiles:
-            query = urlencode({"session": self.broker.run, "profile": profile.directory})
-            launch(profile, f"chrome-extension://{EXTENSION_IDS[profile.browser]}/bridge.html?{query}")
+            query = urlencode({"session": self.broker.run, "profile": profile.connection_id})
+            if profile.browser == "Firefox":
+                launch(profile, EXTENSION_PAGES["Firefox"])
+                self.ask("firefox_connect",
+                         "请在所选 Firefox 配置中打开 about:debugging → 此 Firefox，加载下方 manifest.json。\n"
+                         "浏览器重启后需要重新加载临时扩展。点击扩展图标打开连接页，将下方连接参数粘贴到页面，点击连接。\n"
+                         "请核对当前配置路径，连接后保持页面打开，再点击继续；页面可重新连接。",
+                         extension=str(PROJECT / "extensions/firefox/manifest.json"),
+                         profile_path=str(profile.path), connection=query)
+            else:
+                launch(profile, f"chrome-extension://{EXTENSION_IDS[profile.browser]}/bridge.html?{query}")
         self.event("等待扩展连接，请保持浏览器连接页面打开。")
-        self.broker.wait_ready([p.browser for p in profiles])
+        while True:
+            try:
+                self.broker.wait_ready([p.browser for p in profiles])
+                break
+            except Cancelled:
+                raise
+            except MigrationError:
+                firefox = next((p for p in profiles if p.browser == "Firefox"), None)
+                if firefox is None:
+                    raise
+                self.ask("firefox_connect", "扩展连接超时。请确认双方扩展已加载；Firefox 可重新加载临时扩展并在连接页重试。\n"
+                         "完成连接后点击继续重试等待，或取消后续步骤。",
+                         extension=str(PROJECT / "extensions/firefox/manifest.json"), profile_path=str(firefox.path),
+                         connection=urlencode({"session": self.broker.run, "profile": firefox.connection_id}))
+        firefox_involved = any(p.browser == "Firefox" for p in profiles)
         for profile in profiles:
             self.bridge_info[profile.browser] = self.broker.rpc(profile.browser, "ping")
+            if firefox_involved and self.bridge_info[profile.browser].get("crossBrowserVersion") != 1:
+                raise MigrationError(f"请重新加载 {profile.browser} 的 0.3.0 扩展后重试 Firefox 互传。")
 
     def _cleanup_stale(self):
-        tmp = private_dir(RUNTIME / "tmp")
+        tmp = RUNTIME / "tmp"
+        if not tmp.is_dir():
+            return
+        private_dir(tmp)
+        # Remove only flat, tool-owned exports left by versions with password migration.
         for directory in tmp.glob("run-*"):
-            if directory.is_dir():
-                cleanup(directory)
+            if directory.is_dir() and not directory.is_symlink():
+                for path in directory.iterdir():
+                    if path.is_file() and path.suffix.casefold() in {".csv", ".tmp"}:
+                        path.unlink()
+                if not any(directory.iterdir()):
+                    directory.rmdir()
 
     def migrate(self, source: Profile, target: Profile, items: list[str], *, bookmarks_mode="bar") -> dict:
         if source.browser == target.browser:
             raise MigrationError("请选择不同的源浏览器和目标浏览器。")
         if not items or not set(items) <= set(ITEMS):
             raise MigrationError("至少选择一个有效迁移项目。")
+        if not set(items) <= set(supported_items(source.browser, target.browser)):
+            raise MigrationError("Firefox 本版仅支持收藏夹和 Cookie 互传，暂不支持历史、地址与联系方式。")
         if bookmarks_mode not in {"bar", "archive"}:
             raise MigrationError("收藏夹模式不受支持。")
         report = {"version": 2, "direction": f"{source.browser} → {target.browser}", "bookmarks_mode": bookmarks_mode,
@@ -170,17 +204,14 @@ class Engine:
                             snapshots["bookmarks"] = self.broker.rpc(source.browser, "bookmarks_export")
                         snapshots["mappings"] = self.broker.rpc(target.browser, "mappings_export")
                     if "cookies" in items:
-                        snapshots["source_cookies"] = self.broker.rpc(source.browser, "cookies_export")["cookies"]
+                        exported = self.broker.rpc(source.browser, "cookies_export")
+                        snapshots["source_cookies"] = exported["cookies"]
+                        snapshots["cookie_unsupported"] = exported.get("unsupported", 0)
                         snapshots["target_cookies"] = self.broker.rpc(target.browser, "cookies_export")["cookies"]
                     self.broker.disconnect()
                 self.close_browsers([source, target])
                 self.check_cancel()
-                files = []
-                for name in items:
-                    files += {"history": ["History"], "autofill": ["Web Data"],
-                              "bookmarks": list(BOOKMARK_FILES),
-                              "passwords": ["Login Data", "Login Data For Account"],
-                              "cookies": []}[name]
+                files = migration_files(target.browser, items)
                 self.event("正在备份目标数据。")
                 backup = Backup.create(target, files, guard=lambda: assert_closed(source, target))
                 report["backup"] = str(backup.directory)
@@ -225,8 +256,12 @@ class Engine:
                             else:
                                 response = self.broker.rpc(target.browser, operation, payload)
                                 counts = Counts(**response["counts"])
+                                if name == "cookies":
+                                    unsupported = snapshots.get("cookie_unsupported", 0)
+                                    counts.skipped += unsupported
+                                    counts.failed += unsupported
                                 results[name] = Result("partial" if counts.failed else "success", counts,
-                                                       "已处理；网站是否保持登录请在浏览器中验证。" if
+                                                       "已处理；不兼容的 Cookie 会跳过并计入失败，网站是否保持登录请在浏览器中验证。" if
                                                        name == "cookies" else "已合并到来源浏览器专用目录。")
                         except Exception as exc:
                             results[name] = Result("failed", Counts(failed=1), safe_error(exc))
@@ -234,10 +269,6 @@ class Engine:
                 else:
                     launch(source)
                     launch(target)
-                if "passwords" in items:
-                    self.check_cancel()
-                    results["passwords"] = self.password_stage(source, target)
-                    self.emit({"type": "result", "item": "passwords", "result": results["passwords"].to_dict()})
                 self.event("迁移流程结束，请查看各项目结果。")
             except Cancelled as exc:
                 report["message"] = str(exc)
@@ -263,57 +294,24 @@ class Engine:
                 self.emit({"type": "finished", "report": report})
         return report
 
-    def password_stage(self, source: Profile, target: Profile) -> Result:
-        directory = private_dir(RUNTIME / "tmp" / ("run-" + uuid.uuid4().hex))
-        export_file = directory / "export.csv"
-        pages = {"Edge": "edge://settings/passwords", "Chrome": "chrome://password-manager/settings"}
-        try:
-            launch(source, pages[source.browser])
-            answer = self.ask("password_export",
-                f"请在 {source.browser} 官方密码管理器导出 CSV，并完成身份验证。建议保存到下方受限目录。",
-                directory=str(directory), file=str(export_file), source=source.browser)
-            if answer == "skip":
-                return Result("skipped", message="已跳过密码；可以稍后仅选择密码重试。")
-            input_file = Path(answer)
-            batches, candidates = csv_batches(input_file, directory)
-            if not batches:
-                return Result("skipped", message="CSV 没有可导入的密码条目。")
-            launch(target, pages[target.browser])
-            confirmed = 0
-            for index, file in enumerate(batches, 1):
-                answer = self.ask("password_confirm",
-                    f"请在 {target.browser} 官方密码管理器导入此 CSV。相同网站、相同用户名的冲突请选择来源 "
-                    f"{source.browser} 的密码。只有完成该批导入后才点击“已完成导入”。",
-                    file=str(file), batch=index, total=len(batches), target=target.browser)
-                if answer == "skip":
-                    return Result("partial" if confirmed else "skipped", message=
-                                  f"已确认 {confirmed}/{len(batches)} 批；实际导入数量以浏览器结果为准。")
-                confirmed += 1
-            message = f"用户已确认完成 {confirmed} 批导入；候选 {candidates.added} 条，实际数量以浏览器结果为准。"
-            if input_file.parent.resolve() != directory.resolve():
-                message += "原导出文件在工具目录外，请自行删除；工具仅清理自己的临时文件。"
-            return Result("confirmed", message=message)
-        except Cancelled:
-            raise
-        except Exception as exc:
-            return Result("failed", Counts(failed=1), safe_error(exc))
-        finally:
-            cleanup(directory)
-
     def restore(self, directory: Path) -> dict:
         with RunLock():
             backup = Backup.load(directory)
             target = Profile.from_dict(backup.manifest["target"])
+            extra = (" Firefox 收藏夹与历史共用 places.sqlite，恢复该文件也会撤回备份后的相关历史变化。"
+                     if target.browser == "Firefox" and "places.sqlite" in backup.manifest["files"] else "")
+            if {"Login Data", "Login Data For Account", "logins.json", "key4.db"} & set(backup.manifest["files"]):
+                extra += " 此旧版备份包含密码文件，恢复时也会回退这些文件。"
             self.ask("restore", "将恢复此备份中的目标本地数据；备份之后的相关修改会被撤回。当前数据会先另存备份。"
-                     " 已同步到云端的修改不能保证撤销。", target=target.to_dict(), directory=str(directory))
+                     " 已同步到云端的修改不能保证撤销。" + extra, target=target.to_dict(), directory=str(directory))
             cookies = backup.read_cookies()  # Check DPAPI before any changes.
-            restore_bookmarks = bool(set(BOOKMARK_FILES) & set(backup.manifest["files"]))
+            restore_bookmarks = bool(set(bookmark_files(target.browser)) & set(backup.manifest["files"]))
             bar_states = backup.manifest.get("bookmark_bar_states", {})
             store = StateStore(RUNTIME / "bookmark-state")
             if restore_bookmarks:
                 store.validate_profile_states(target.key, bar_states)
                 current_states = store.for_profile(target.key)
-            if (cookies is not None or "bookmark_mappings" in backup.manifest) and not host_registered():
+            if (cookies is not None or "bookmark_mappings" in backup.manifest) and not host_registered([target.browser]):
                 raise MigrationError("恢复此备份需要扩展通信，请先完成扩展设置。尚未恢复文件。")
             self.close_browsers([target])
             self.check_cancel()
