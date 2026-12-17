@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "本机浏览器迁移 · Firefox",
+  "name": "本机浏览器迁移 · 桌面版",
   "version": "0.3.0",
   "description": "与本机 Python 桌面工具配合进行双向数据迁移。",
   "permissions": [
