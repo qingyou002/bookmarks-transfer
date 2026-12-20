@@ -29,12 +29,6 @@ def console_prompt(request: dict) -> str | dict:
             print("剩余进程：", "；".join(f"{b} {n}" for b, n in request["remaining"].items()))
         answer = input("已保存工作，强制关闭并继续请输入 f；其他输入取消：").strip().lower()
         return "close_force" if answer == "f" else "cancel"
-    if request["kind"] == "firefox_connect":
-        print("所选配置：", request["profile_path"])
-        print("临时扩展文件：", request["extension"])
-        print("连接参数：", request["connection"])
-        answer = input("在扩展连接页完成连接后输入 y 继续；其他输入取消：").strip().lower()
-        return "continue" if answer == "y" else "cancel"
     if request["kind"] == "bookmark_bars":
         answer = {}
         for side in ("source", "target"):
@@ -100,7 +94,7 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Windows Edge / Chrome / Firefox 本机迁移工具")
+    parser = argparse.ArgumentParser(description="Windows Edge / Chrome 本机迁移工具")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("gui", "check", "setup", "uninstall"):
         sub.add_parser(name)
@@ -123,7 +117,7 @@ def main(argv=None) -> int:
             print(json.dumps(environment(), ensure_ascii=False, indent=2))
         elif args.command == "setup":
             print(json.dumps(register_host(), ensure_ascii=False, indent=2))
-            print("本机通信已注册。Edge / Chrome 开启扩展开发人员模式并加载各自目录；Firefox 在 about:debugging 临时加载 manifest.json。")
+            print("本机通信已注册。Edge / Chrome 开启扩展开发人员模式并加载各自目录。")
         elif args.command == "uninstall":
             unregister_host()
             print("本工具的 Native Messaging 注册已移除；备份保留。请手动卸载浏览器扩展。")
@@ -141,11 +135,11 @@ def main(argv=None) -> int:
                 available = supported_items(args.source, target)
                 items = list(available) if args.items is None else args.items
                 if not set(items) <= set(available):
-                    raise MigrationError("Firefox 本版仅支持收藏夹和 Cookie 互传，暂不支持历史、地址与联系方式。")
+                    raise MigrationError("浏览器不受支持。")
                 def find(browser: str, directory: str | None) -> Profile:
                     profiles = kinds[browser]
                     if directory is None:
-                        match = next((p for p in profiles if p.directory == "Default"), None) if browser != "Firefox" else None
+                        match = next((p for p in profiles if p.directory == "Default"), None)
                         if match is not None:
                             return match
                         if profiles:

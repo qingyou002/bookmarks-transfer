@@ -5,9 +5,8 @@ from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parent.parent
 RUNTIME = PROJECT / "runtime"
-BROWSERS = ("Edge", "Chrome", "Firefox")
+BROWSERS = ("Edge", "Chrome")
 ITEMS = ("bookmarks", "history", "cookies", "autofill")
-FIREFOX_ITEMS = ("bookmarks", "cookies")
 LABELS = {
     "bookmarks": "收藏夹", "history": "历史记录", "cookies": "Cookie",
     "autofill": "地址与联系方式",
@@ -17,7 +16,7 @@ LABELS = {
 def supported_items(source: str, target: str) -> tuple[str, ...]:
     if source not in BROWSERS or target not in BROWSERS:
         raise MigrationError("浏览器不受支持。")
-    return FIREFOX_ITEMS if "Firefox" in (source, target) else ITEMS
+    return ITEMS
 
 
 @dataclass(frozen=True)
@@ -40,8 +39,8 @@ class Profile:
 
     @property
     def connection_id(self) -> str:
-        # Chromium retains its existing wire identity; Firefox paths may share a basename.
-        return self.key if self.browser == "Firefox" else self.directory
+        # Chromium extension connections are paired by their existing profile directory name.
+        return self.directory
 
     def to_dict(self) -> dict:
         return {"browser": self.browser, "user_data": str(self.user_data),

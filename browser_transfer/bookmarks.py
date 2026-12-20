@@ -120,8 +120,7 @@ class StateStore:
 
 class Comparison:
     def __init__(self, source: dict, target: dict, source_key: str, target_key: str,
-                 state: dict | None = None, *, target_browser: str = ""):
-        self.target_browser = target_browser
+                 state: dict | None = None):
         self.source, self.target = copy.deepcopy(source), copy.deepcopy(target)
         self.profile_keys = {"source": source_key, "target": target_key}
         self.nodes, self.parents, self.paths = {}, {}, {}
@@ -300,9 +299,7 @@ class Comparison:
                 if "url" in node:
                     selected[key]["url"] = node["url"]
                 if node_kind(node) == "separator":
-                    if self.target_browser != "Firefox":
-                        raise MigrationError("目标浏览器不支持 Firefox 分隔线，请将分隔线设为采用目标后再执行迁移。")
-                    selected[key]["type"] = "separator"
+                    raise MigrationError("目标浏览器不支持分隔线，请将分隔线设为采用目标后再执行迁移。")
         for key, node in selected.items():
             parent = node["parent"]
             if parent != "root" and (parent not in selected or node_kind(selected[parent]) != "folder"):

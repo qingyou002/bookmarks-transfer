@@ -14,7 +14,7 @@ from .bridge import register_host
 from .cli import environment
 from .engine import Engine, safe_error
 from .models import BROWSERS, ITEMS, LABELS, MigrationError, PROJECT, RUNTIME, supported_items
-from .windows import EXTENSION_PAGES, browser_running, discover, launch, private_dir
+from .windows import EXTENSION_PAGES, discover, launch, private_dir
 
 STATUS = {"pending": "等待", "success": "完成", "partial": "部分完成", "failed": "失败",
           "cancelled": "已取消", "skipped": "已跳过"}
@@ -23,7 +23,7 @@ STATUS = {"pending": "等待", "success": "完成", "partial": "部分完成", "
 class App:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("浏览器迁移 · Edge / Chrome / Firefox")
+        self.root.title("浏览器迁移 · Edge / Chrome")
         self.root.geometry("960x730")
         self.root.minsize(800, 630)
         self.root.configure(bg="#f4f6f8")
@@ -71,7 +71,7 @@ class App:
         ttk.Label(header, text="浏览器迁移", style="Title.TLabel").pack(side="left")
         ttk.Checkbutton(header, text="窗口置顶", variable=self.always_on_top,
                         command=self._toggle_topmost).pack(side="right")
-        ttk.Label(outer, text="Edge / Chrome / Firefox  ·  先比较主书签栏，再按确认的选择更新目标", style="Note.TLabel").pack(anchor="w", pady=(4, 18))
+        ttk.Label(outer, text="Edge / Chrome  ·  先比较主书签栏，再按确认的选择更新目标", style="Note.TLabel").pack(anchor="w", pady=(4, 18))
         choices = ttk.Frame(outer)
         choices.pack(fill="x", pady=12)
         ttk.Label(choices, text="导出浏览器").grid(row=0, column=0, sticky="w")
@@ -211,8 +211,7 @@ class App:
         same = source == target
         self.start_button.configure(state="disabled" if self.busy or same else "normal")
         self.close_button.configure(state="disabled" if self.busy or same else "normal")
-        self.selection_note.set("请选择不同的导出和导入浏览器" if same else
-                                "Firefox 暂不支持历史、地址与联系方式" if "Firefox" in (source, target) else "")
+        self.selection_note.set("请选择不同的导出和导入浏览器" if same else "")
 
     def _direction_changed(self):
         self._remember_profiles()
@@ -341,11 +340,10 @@ class App:
             paths = register_host()
             text = "已为当前 Windows 用户注册本机通信。\n在 Edge 和 Chrome 的扩展页面开启开发人员模式，分别加载：\n"
             text += "\n".join(f"{b}：{p}" for b, p in paths.items())
-            text += "\n\nFirefox：打开 about:debugging → 此 Firefox → 临时载入附加组件，选择 Firefox 目录的 manifest.json。重启后需重新加载。"
             text += "\n不要交叉加载；注册通信不等于已经安装浏览器扩展。"
             self.messages.put({"type": "info", "message": text})
             for browser in paths:
-                if self.profiles[browser] and not (browser == "Firefox" and browser_running("Firefox")):
+                if self.profiles[browser]:
                     launch(self.profiles[browser][0], EXTENSION_PAGES[browser])
         self._worker(job)
 
@@ -398,7 +396,7 @@ class App:
         dialog.withdraw()
         self.prompt_window = dialog
         kind = request["kind"]
-        dialog.title("请先保存未完成的工作" if kind == "close" else "Firefox 扩展连接" if kind == "firefox_connect" else "需要你完成一个步骤")
+        dialog.title("请先保存未完成的工作" if kind == "close" else "需要你完成一个步骤")
         dialog.transient(self.root)
         self._add_window_controls(dialog)
         dialog.resizable(False, False)
@@ -410,19 +408,6 @@ class App:
             remaining = request.get("remaining")
             if remaining is not None:
                 ttk.Label(box, text="剩余进程：" + "；".join(f"{b} {n}" for b, n in remaining.items())).pack(anchor="w", pady=8)
-        if kind == "firefox_connect":
-            for label, value in (("所选配置：", request["profile_path"]),
-                                 ("临时扩展文件：", request["extension"]),
-                                 ("粘贴到 Firefox 连接页的参数：", request["connection"])):
-                ttk.Label(box, text=label).pack(anchor="w", pady=(6, 2))
-                entry = ttk.Entry(box, width=76)
-                entry.insert(0, value)
-                entry.configure(state="readonly")
-                entry.pack(fill="x")
-            def copy_connection():
-                self.root.clipboard_clear()
-                self.root.clipboard_append(request["connection"])
-            ttk.Button(box, text="复制连接参数", command=copy_connection).pack(anchor="w", pady=8)
         buttons = ttk.Frame(box)
         buttons.pack(fill="x", pady=(12, 0))
         def answer(value):

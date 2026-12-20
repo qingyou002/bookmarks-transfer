@@ -12,7 +12,7 @@
 
 
 - 这是 Windows 上的 Python 3.11+、Tkinter 浏览器资料迁移工具；运行时只使用 Python 标准库。
-- 当前完整支持 Edge 与 Chrome。两者名称、配置发现、进程管理、Native Messaging、扩展构建和数据格式存在跨模块约束。增加浏览器支持时，应先检查并完整处理这些接入点；不要只增加一个浏览器选项，也不要假设 Firefox 使用 Chromium 的配置、数据库或扩展行为。
+- 当前只支持 Edge 与 Chrome 互传。两者名称、配置发现、进程管理、Native Messaging、扩展构建和数据格式存在跨模块约束。增加浏览器支持时，应先检查并完整处理这些接入点；不要只增加一个浏览器选项，也不要假设其他浏览器使用 Chromium 的配置、数据库或扩展行为。
 - `browser_transfer/engine.py` 编排迁移；`gui.py` 与 `cli.py` 是两种入口；`models.py` 定义配置与结果；`windows.py` 负责 Windows 配置发现和进程操作；`bridge.py` 负责本机扩展通信；`database.py` 负责 SQLite 合并；`backup.py` 负责备份与恢复；`bookmarks.py` 和 `bookmark_dialog.py` 负责书签比较。
 - `extensions/common/` 是扩展共用实现；修改后使用 `python tools/build_extensions.py` 生成 `extensions/edge/` 和 `extensions/chrome/` 中的浏览器版本，并检查生成内容是否与源代码一致。
 - 项目行为和数据边界以 `README.md` 为用户文档；模块职责、协议和数据约束见 `docs/architecture.md`。仅在任务涉及这些内容时阅读或更新它们。

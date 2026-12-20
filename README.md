@@ -1,6 +1,6 @@
-# 浏览器迁移 · Edge / Chrome / Firefox
+# 浏览器迁移 · Edge / Chrome
 
-Windows 上自用的 Python 3.11 + Tkinter 桌面工具，当前版本 **0.3.0**。支持 Edge ↔ Chrome、Edge ↔ Firefox、Chrome ↔ Firefox。主书签栏先比较，再按你的选择更新目标；Cookie 沿用单向合并规则。Firefox 本版支持收藏夹和 Cookie，历史及地址与联系方式暂不支持；Edge ↔ Chrome 支持收藏夹、历史、Cookie、地址与联系方式。已移除密码迁移。
+Windows 上自用的 Python 3.11 + Tkinter 桌面工具，当前版本 **0.3.0**。仅支持 Edge 与 Chrome 互传，两个方向均支持收藏夹、历史记录、Cookie 和地址与联系方式。主书签栏先比较，再按你的选择更新目标；Cookie 沿用单向合并规则。已移除密码迁移。
 
 ## 快速开始
 
@@ -10,21 +10,16 @@ Windows 上自用的 Python 3.11 + Tkinter 桌面工具，当前版本 **0.3.0**
 4. 在扩展页面开启开发人员模式，点击“加载解压缩的扩展”，分别加载：
    - Edge：项目下的 `extensions\edge`
    - Chrome：项目下的 `extensions\chrome`
-   - Firefox（140+）：打开 `about:debugging` → “此 Firefox” → “临时载入附加组件”，选择 `extensions\firefox\manifest.json`。
    请在要迁移的用户配置中加载对应扩展，**不要交叉加载各浏览器目录**。如果选用其他用户配置，也需要在该配置中加载扩展。
-5. 左侧下拉框选择 **导出浏览器**，右侧选择 **导入浏览器**，分别选择下方配置、数据和收藏夹模式，点击 **开始迁移**。同一种浏览器不能互传；涉及 Firefox 时历史、地址选项禁用。默认先比较主书签栏，选择整栏基准、逐项例外，检查预览后点击 **执行迁移**。
+5. 左侧下拉框选择 **导出浏览器**，右侧选择 **导入浏览器**，分别选择下方配置、数据和收藏夹模式，点击 **开始迁移**。同一种浏览器不能互传。默认先比较主书签栏，选择整栏基准、逐项例外，检查预览后点击 **执行迁移**。
 6. 工具关闭浏览器前会突出提示保存未完成的工作。保存后点击 **已保存，强制关闭并继续**，直接结束当前 Windows 会话内双方浏览器的所有配置窗口及后台进程；取消不会结束进程。完成备份和离线阶段后重新打开所选配置。
-7. 按提示完成书签比较或扩展连接，工具最后逐项显示结果。
+7. 按提示完成书签比较，工具最后逐项显示结果。
 
-主窗口右上角可勾选 **窗口置顶**，浏览器打开连接页时仍能看到迁移窗口。步骤弹窗、书签栏选择、比较、预览和结果窗口内也有同一开关，主窗口暂时无法操作时可直接在弹窗中取消置顶；所有窗口同步更新，程序会记住选择。关闭浏览器等步骤的提示框显示在主窗口中央。浏览器仍按现有方式打开，Firefox 扩展连接仍需在浏览器界面中完成。
+主窗口右上角可勾选 **窗口置顶**，浏览器打开连接页时仍能看到迁移窗口。步骤弹窗、书签栏选择、比较、预览和结果窗口内也有同一开关，主窗口暂时无法操作时可直接在弹窗中取消置顶；所有窗口同步更新，程序会记住选择。关闭浏览器等步骤的提示框显示在主窗口中央。
 
-“扩展设置”只注册通信并提供加载目录，不会自动安装扩展。若 Chrome 的开发人员模式受组织策略限制，需要先解决该限制，Cookie 和收藏夹迁移才能工作。Edge ↔ Chrome 只选择历史或自动填充时不需要扩展。
+“扩展设置”只注册通信并提供加载目录，不会自动安装扩展。若 Chrome 的开发人员模式受组织策略限制，需要先解决该限制，Cookie 和收藏夹迁移才能工作。只选择历史或自动填充时不需要扩展。
 
-从旧版升级后，请重新点击 **扩展设置** 注册 Firefox 通道，并在 Edge / Chrome 扩展页面点击 **重新加载**，使用 0.3.0 代码。原有 Edge / Chrome 扩展 ID 保持兼容；涉及 Firefox 时会检查双方扩展是否支持本版协议。
-
-Firefox 的临时扩展在浏览器重启后会失效。每次需要 Firefox 连接时，工具提示所选配置路径和扩展文件：重新加载临时扩展，点击扩展图标打开连接页，复制桌面工具中的连接参数并粘贴到页面，点击 **连接当前任务**，再回工具点击继续。请保持连接页打开；连接超时可按提示重试或取消。不要把参数粘贴到网页或其他配置的扩展中。参数不包含认证密钥。此版本不自动签名或永久安装 Firefox 扩展。
-
-为确保连接正确配置，首次打开 Firefox 连接前也会先提示保存并关闭已有 Firefox，再隔离启动所选配置。“扩展设置”遇到已经运行的 Firefox 时仅提供加载指引，请在对应配置手动打开 `about:debugging`。
+从旧版升级后，请重新点击 **扩展设置** 注册 Edge / Chrome 通道，并在扩展页面点击 **重新加载**。扩展 ID 保持不变。旧版为 Firefox 注册的本机通信通道不再使用，可手动移除对应注册项和 Firefox 扩展。
 
 ## 第二版的书签栏操作
 
@@ -50,10 +45,7 @@ Firefox 的临时扩展在浏览器重启后会失效。每次需要 Firefox 连
 | Cookie | 普通和分区 Cookie 通过浏览器 API 迁移，保留会话/过期时间、HostOnly、Secure、HttpOnly、SameSite 和分区键。相同域、路径、名称和分区的 Cookie 以本次来源为准，不复制来源 `storeId`。 |
 | 自动填充 | 合并姓名、地址、电话、邮箱及地址结构字段，内容相同去重，内容不同分别保留。已缓存的账户地址转换为目标本地地址。包含不支持的非空字段的地址会整条跳过并计入失败；银行卡、增强自动填充的证件、同步元数据和普通输入框历史不迁移。 |
 
-上述历史和自动填充规则仅适用于 Edge ↔ Chrome。涉及 Firefox 时有以下边界：
-
-- 收藏夹比较使用 Firefox 书签工具栏；其他书签、书签菜单和移动书签根保留。专用目录模式也支持导入这些根。Firefox 分隔线无法写入 Edge / Chrome：比较模式需要将对应分隔线选择为“采用目标”后执行；专用目录模式跳过并计入失败，报告部分完成。Firefox 目标中已有分隔线可选择保留。
-- Cookie 仅迁移 Firefox 默认非隐私存储，不合并容器或第一方隔离 Cookie。可兼容的分区键保留；Chromium 中 `hasCrossSiteAncestor=true` 的分区不能无损写入 Firefox，跳过并计入失败。Firefox 分区写入 Chromium 使用共同的顶层站点键及 `hasCrossSiteAncestor=false`。API 拒绝或属性无法保持的记录报告失败；不会降级为普通 Cookie。
+上述规则适用于 Edge ↔ Chrome 两个方向。
 
 Cookie 写入成功不保证网站继续登录，网站可能还依赖设备凭据、localStorage、IndexedDB、sessionStorage 或再次验证。切换浏览器也可能触发网站的登录检查。浏览器原有的“关闭时清除数据”等设置仍会生效；会话 Cookie 的后续寿命由目标浏览器决定。
 
@@ -65,7 +57,7 @@ Cookie 写入成功不保证网站继续登录，网站可能还依赖设备凭�
 
 收藏夹备份覆盖本地、账号存储及加密副本（包括本机 Chrome 使用的 `AccountBookmarks`、`EncryptedAccountBookmarks2`），按原始字节备份与恢复，不解密或改写内部格式。
 
-Firefox 收藏夹备份 `places.sqlite`，同样使用 SQLite Backup API。备份恢复限制为目标浏览器对应文件，不复制其他浏览器的数据库。Firefox 收藏夹与历史共用 `places.sqlite`，恢复该文件也会撤回备份之后的相关历史变化；恢复提示会明确说明。
+备份恢复限制为目标浏览器对应文件，不复制其他浏览器的数据库。旧版 Firefox 备份仍会校验格式，但当前版本不能恢复它们。
 
 新迁移不再读取或备份密码文件，也不再生成密码 CSV。旧版备份仍可恢复；若其中包含 `Login Data`、`Login Data For Account`、`logins.json` 或 `key4.db`，恢复前会明确提示这些文件也会回退。旧版工具临时目录中的残留 CSV 仍在下次迁移时清理，工具目录外的文件保留。
 
@@ -94,12 +86,6 @@ Firefox 收藏夹备份 `places.sqlite`，同样使用 SQLite Backup API。备�
 # Chrome → Edge，只迁移收藏夹和历史
 .\.venv\Scripts\python.exe -m browser_transfer migrate --from Chrome --to Edge --items bookmarks history
 
-# Firefox → Edge，默认只选择支持的收藏夹和 Cookie
-.\.venv\Scripts\python.exe -m browser_transfer migrate --from Firefox --to Edge
-
-# Chrome → Firefox，仅迁移收藏夹；配置可用目录名或完整路径指定
-.\.venv\Scripts\python.exe -m browser_transfer migrate --from Chrome --to Firefox --items bookmarks --target-profile "C:\Users\用户名\AppData\Roaming\Mozilla\Firefox\Profiles\配置目录"
-
 # 沿用第一版专用目录备份方式
 .\.venv\Scripts\python.exe -m browser_transfer migrate --items bookmarks --bookmarks-mode archive
 
@@ -110,11 +96,11 @@ Firefox 收藏夹备份 `places.sqlite`，同样使用 SQLite Backup API。备�
 .\.venv\Scripts\python.exe -m browser_transfer uninstall
 ```
 
-`setup` 注册当前用户的三种浏览器本机通信；`uninstall` 只移除本工具注册的通道并保留备份，浏览器扩展需要手动卸载。省略配置时使用发现的默认配置；Firefox 来源省略 `--to` 时默认 Edge。未指定 `--items` 时按双方能力选择；显式选择 Firefox 不支持的数据会在启动浏览器前报错。命令行关闭浏览器也必须先保存工作并输入 `f` 确认强制结束；Firefox 扩展连接和书签比较仍有人工步骤，不能当作无人值守任务。退出码 0 表示本次选中项目完成；2 表示部分完成、跳过或取消；1 表示启动/操作错误。
+`setup` 注册当前用户的 Edge / Chrome 本机通信；`uninstall` 只移除本工具注册的通道并保留备份，浏览器扩展需要手动卸载。省略配置时使用发现的默认配置；Edge 来源省略 `--to` 时默认 Chrome，Chrome 来源默认 Edge。未指定 `--items` 时默认选择全部支持项目。命令行关闭浏览器也必须先保存工作并输入 `f` 确认强制结束；书签比较仍有人工步骤，不能当作无人值守任务。退出码 0 表示本次选中项目完成；2 表示部分完成、跳过或取消；1 表示启动/操作错误。
 
 ## 测试与验证范围
 
-0.3.0 按用户要求未新增或运行测试，也未进行真实浏览器验收；仅构建扩展并静态检查代码与生成文件。下方是项目现有检查命令和前版验证记录，不能作为本版通过验证的声明。请自行验收四个 Firefox 方向、重复迁移、冲突、重载、备份恢复及强制关闭确认／取消，并核对 Edge ↔ Chrome 原有行为。
+0.3.0 按用户要求未新增或运行测试，也未进行真实浏览器验收；仅构建扩展并静态检查代码与生成文件。下方是项目现有检查命令和前版验证记录，不能作为本版通过验证的声明。请自行验收 Edge ↔ Chrome 两个方向、重复迁移、冲突、重载、备份恢复及强制关闭确认／取消。
 
 ```powershell
 .\.venv\Scripts\python.exe -X utf8 -m unittest discover -v

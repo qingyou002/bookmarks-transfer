@@ -19,13 +19,12 @@ from .windows import private_dir, require_venv
 
 HOST_NAME = "com.local.browser_transfer"
 EXTENSION_IDS = {"Edge": "bajkcmfogmcaecohaiconmiokccmfnkp",
-                 "Chrome": "gpegieodopedlbcljgjcmjndjciadkla",
-                 "Firefox": "browser-transfer@local.invalid"}
-HOST_PARTS = {"Edge": "Microsoft\\Edge", "Chrome": "Google\\Chrome", "Firefox": "Mozilla"}
+                 "Chrome": "gpegieodopedlbcljgjcmjndjciadkla"}
+HOST_PARTS = {"Edge": "Microsoft\\Edge", "Chrome": "Google\\Chrome"}
 
 
 def host_manifest(browser: str) -> Path:
-    return RUNTIME / "native" / ("firefox-manifest.json" if browser == "Firefox" else "manifest.json")
+    return RUNTIME / "native" / "manifest.json"
 MAX_PAYLOAD = 64 * 1024 * 1024
 CHUNK_BYTES = 192 * 1024
 
@@ -229,10 +228,6 @@ def register_host() -> dict:
     write_json(manifest, {"name": HOST_NAME, "description": "Local Browser Transfer",
                           "path": str(launcher), "type": "stdio",
                           "allowed_origins": [f"chrome-extension://{EXTENSION_IDS[b]}/" for b in ("Edge", "Chrome")]})
-    firefox_manifest = host_manifest("Firefox")
-    write_json(firefox_manifest, {"name": HOST_NAME, "description": "Local Browser Transfer",
-                                 "path": str(launcher), "type": "stdio",
-                                 "allowed_extensions": [EXTENSION_IDS["Firefox"]]})
     for browser in EXTENSION_IDS:
         part = HOST_PARTS[browser]
         key = rf"Software\{part}\NativeMessagingHosts\{HOST_NAME}"
@@ -241,7 +236,7 @@ def register_host() -> dict:
     return {b: str(PROJECT / "extensions" / b.lower()) for b in EXTENSION_IDS}
 
 
-def host_registered(browsers=("Edge", "Chrome", "Firefox")) -> bool:
+def host_registered(browsers=("Edge", "Chrome")) -> bool:
     if os.name != "nt":
         return False
     import winreg
@@ -283,15 +278,9 @@ def _read_exact(stream, size: int) -> bytes:
 
 
 def native_main() -> None:
-    # Chromium passes origin; Firefox passes native manifest path followed by add-on ID.
+    # Chromium passes the extension origin of the fixed-ID Edge / Chrome extensions.
     origins = {f"chrome-extension://{EXTENSION_IDS[b]}/": b for b in ("Edge", "Chrome")}
     browser = origins.get(sys.argv[1]) if len(sys.argv) >= 2 else None
-    if browser is None and len(sys.argv) >= 3 and sys.argv[2] == EXTENSION_IDS["Firefox"]:
-        try:
-            if Path(sys.argv[1]).resolve() == host_manifest("Firefox").resolve():
-                browser = "Firefox"
-        except (OSError, ValueError):
-            return
     if browser is None:
         return
     import msvcrt

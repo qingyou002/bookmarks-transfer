@@ -1,7 +1,6 @@
 "use strict";
 
-function extensionApi() { return typeof browser !== "undefined" ? browser : chrome; }
-function isFirefox() { return typeof BROWSER_KIND !== "undefined" && BROWSER_KIND === "Firefox"; }
+function extensionApi() { return chrome; }
 function bookmarkKind(node) { return node.type || (node.url !== undefined ? "bookmark" : "folder"); }
 
 function newCounts() { return {added: 0, updated: 0, skipped: 0, failed: 0}; }
@@ -22,12 +21,12 @@ async function exportBookmarkBars() {
   const tree = await extensionApi().bookmarks.getTree();
   const bars = [];
   function visit(node) {
-    if (isFirefox() ? node.id === "toolbar_____" : node.folderType === "bookmarks-bar") bars.push(node);
+    if (node.folderType === "bookmarks-bar") bars.push(node);
     for (const child of node.children || []) visit(child);
   }
   tree.forEach(visit);
   // Legacy Chromium has a single local bar with ID 1. Never guess another root.
-  if (!bars.length && !isFirefox()) {
+  if (!bars.length) {
     const legacy = tree[0]?.children?.find(n => n.id === "1" && !n.url);
     if (legacy) bars.push(legacy);
   }
@@ -56,7 +55,7 @@ async function applyBookmarkBar(payload) {
         throw new Error("invalid-bar-plan");
       }
       keys.add(node.key);
-      if (bookmarkKind(node) === "separator" && !isFirefox()) throw new Error("unsupported-separator");
+      if (bookmarkKind(node) === "separator") throw new Error("unsupported-separator");
       if (node.targetId != null) {
         const previous = old.get(node.targetId);
         if (!previous || retained.has(node.targetId) || bookmarkKind(previous) !== bookmarkKind(node)) {
@@ -101,8 +100,7 @@ async function applyBookmarkBar(payload) {
       let id = node.targetId;
       if (id == null) {
         const created = await extensionApi().bookmarks.create({parentId, index: position,
-          ...(bookmarkKind(node) === "separator" ? {type: "separator"} :
-            {title: node.title, ...(node.url === undefined ? {} : {url: node.url})})});
+          title: node.title, ...(node.url === undefined ? {} : {url: node.url})});
         id = created.id;
         counts.added++;
       } else {
@@ -190,40 +188,19 @@ async function applyBookmarkBar(payload) {
 }
 
 async function exportCookies() {
-  const details = isFirefox() ? {storeId: "firefox-default", firstPartyDomain: null} : {};
-  const ordinary = await extensionApi().cookies.getAll(details);
+  const ordinary = await extensionApi().cookies.getAll({});
   // Empty partitionKey matches all top-level partition sites in supported Chromium.
-  const partitioned = await extensionApi().cookies.getAll({...details, partitionKey: {}});
+  const partitioned = await extensionApi().cookies.getAll({partitionKey: {}});
   const union = new Map([...ordinary, ...partitioned].map(cookie => [cookieKey(cookie), cookie]));
-  if (!isFirefox()) return {cookies: [...union.values()], unsupported: 0};
-  const cookies = [], stores = await extensionApi().cookies.getAllCookieStores();
-  let unsupported = 0;
-  for (const cookie of union.values()) {
-    if (cookie.firstPartyDomain) unsupported++;
-    else cookies.push(cookie);
-  }
-  for (const store of stores) {
-    if (!store.id.startsWith("firefox-container-")) continue;
-    unsupported += (await extensionApi().cookies.getAll({storeId: store.id, firstPartyDomain: null, partitionKey: {}})).length;
-  }
-  return {cookies, unsupported};
+  return {cookies: [...union.values()], unsupported: 0};
 }
 
 function compatibleCookie(cookie) {
-  return !cookie.firstPartyDomain &&
-    (!cookie.storeId || !cookie.storeId.startsWith("firefox-") || cookie.storeId === "firefox-default") &&
-    !(isFirefox() && cookie.partitionKey?.hasCrossSiteAncestor === true);
+  return !(cookie.storeId?.startsWith("firefox-") && cookie.storeId !== "firefox-default");
 }
 
 function targetCookieDetails(cookie, expirationOverride) {
   const details = cookieDetails(cookie, expirationOverride);
-  if (isFirefox()) {
-    details.storeId = "firefox-default";
-    details.firstPartyDomain = "";
-    if (details.partitionKey) details.partitionKey = {topLevelSite: details.partitionKey.topLevelSite};
-  } else if (cookie.storeId === "firefox-default" && details.partitionKey) {
-    details.partitionKey.hasCrossSiteAncestor = false;
-  }
   return details;
 }
 
@@ -301,8 +278,7 @@ async function importBookmarks(payload) {
   let mapping = bookmarkMappings[namespace] || {root: null, nodes: {}};
   const tree = await extensionApi().bookmarks.getTree();
   const roots = tree[0].children || [];
-  const writable = isFirefox() ? roots.find(node => node.id === "unfiled_____" && !node.unmodifiable) :
-    roots.find(node => !node.unmodifiable && node.folderType === "other") ||
+  const writable = roots.find(node => !node.unmodifiable && node.folderType === "other") ||
     roots.find(node => !node.unmodifiable && node.id === "2") ||
     roots.find(node => !node.unmodifiable);
   if (!writable) throw new Error("no-writable-root");
@@ -334,15 +310,14 @@ async function importBookmarks(payload) {
   await persist();
   async function copy(node, parentId) {
     if (node.unmodifiable) { counts.skipped++; return; }
-    if (bookmarkKind(node) === "separator" && !isFirefox()) {
+    if (bookmarkKind(node) === "separator") {
       counts.skipped++; counts.failed++; return;
     }
     let target = index.get(mapping.nodes[node.id]);
     try {
       if (!target || !inManagedFolder(target.id) || bookmarkKind(target) !== bookmarkKind(node)) {
         target = await extensionApi().bookmarks.create({parentId,
-          ...(bookmarkKind(node) === "separator" ? {type: "separator"} :
-            {title: node.title || "", ...(node.url ? {url: node.url} : {})})});
+          title: node.title || "", ...(node.url ? {url: node.url} : {})});
         mapping.nodes[node.id] = target.id;
         index.set(target.id, target);
         counts.added++;
@@ -372,16 +347,7 @@ async function importBookmarks(payload) {
 
 async function operate(operation, payload) {
   switch (operation) {
-    case "ping": return {browser: BROWSER_KIND, bookmarkBarVersion: 1, crossBrowserVersion: 1};
-    case "passwords_open":
-      if (!isFirefox()) throw new Error("unsupported-operation");
-      try {
-        await extensionApi().tabs.create({url: "about:logins"});
-        return {opened: true};
-      } catch (_) {
-        // Privileged about: pages may be blocked. The user opens the official page manually.
-        return {opened: false};
-      }
+    case "ping": return {browser: BROWSER_KIND, bookmarkBarVersion: 1};
     case "cookies_export": return exportCookies();
     case "cookies_import": return importCookies(payload);
     case "cookies_restore": return restoreCookies(payload);

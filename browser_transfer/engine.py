@@ -9,8 +9,8 @@ from .backup import Backup, bookmark_files, migration_files, write_json
 from .bookmarks import Comparison, StateStore, fingerprint, select_bar
 from .bridge import Broker, EXTENSION_IDS, RunLock, host_registered
 from .database import merge_autofill, merge_history
-from .models import Cancelled, Counts, ITEMS, LABELS, MigrationError, Profile, PROJECT, RUNTIME, Result, supported_items
-from .windows import EXTENSION_PAGES, assert_closed, browser_processes, close_browser_processes, launch, private_dir
+from .models import Cancelled, Counts, ITEMS, LABELS, MigrationError, Profile, RUNTIME, Result, supported_items
+from .windows import assert_closed, browser_processes, close_browser_processes, launch, private_dir
 
 
 def safe_error(exc: BaseException) -> str:
@@ -92,7 +92,7 @@ class Engine:
         store = StateStore(RUNTIME / "bookmark-state")
         key = store.key(source, target, source_bar["id"], target_bar["id"])
         state = store.read(key)
-        comparison = Comparison(source_bar, target_bar, source.key, target.key, state, target_browser=target.browser)
+        comparison = Comparison(source_bar, target_bar, source.key, target.key, state)
         decision = self.ask("bookmark_compare", "选择整栏基准，再设置需要保留的逐项例外。应用只修改目标主书签栏。",
                             comparison=comparison, source_browser=source.browser, target_browser=target.browser)
         if not isinstance(decision, dict):
@@ -123,43 +123,14 @@ class Engine:
         if not host_registered([p.browser for p in profiles]):
             raise MigrationError("尚未注册本机通信，请先点击“扩展设置”或执行 setup 命令。")
         if self.broker is None:
-            firefox = next((p for p in profiles if p.browser == "Firefox"), None)
-            if firefox is not None:
-                # Start the selected profile in an isolated instance, never reuse another profile's window.
-                self.close_browsers([firefox])
             self.broker = Broker(profiles, self.cancelled)
         for profile in profiles:
             query = urlencode({"session": self.broker.run, "profile": profile.connection_id})
-            if profile.browser == "Firefox":
-                launch(profile, EXTENSION_PAGES["Firefox"])
-                self.ask("firefox_connect",
-                         "请在所选 Firefox 配置中打开 about:debugging → 此 Firefox，加载下方 manifest.json。\n"
-                         "浏览器重启后需要重新加载临时扩展。点击扩展图标打开连接页，将下方连接参数粘贴到页面，点击连接。\n"
-                         "请核对当前配置路径，连接后保持页面打开，再点击继续；页面可重新连接。",
-                         extension=str(PROJECT / "extensions/firefox/manifest.json"),
-                         profile_path=str(profile.path), connection=query)
-            else:
-                launch(profile, f"chrome-extension://{EXTENSION_IDS[profile.browser]}/bridge.html?{query}")
+            launch(profile, f"chrome-extension://{EXTENSION_IDS[profile.browser]}/bridge.html?{query}")
         self.event("等待扩展连接，请保持浏览器连接页面打开。")
-        while True:
-            try:
-                self.broker.wait_ready([p.browser for p in profiles])
-                break
-            except Cancelled:
-                raise
-            except MigrationError:
-                firefox = next((p for p in profiles if p.browser == "Firefox"), None)
-                if firefox is None:
-                    raise
-                self.ask("firefox_connect", "扩展连接超时。请确认双方扩展已加载；Firefox 可重新加载临时扩展并在连接页重试。\n"
-                         "完成连接后点击继续重试等待，或取消后续步骤。",
-                         extension=str(PROJECT / "extensions/firefox/manifest.json"), profile_path=str(firefox.path),
-                         connection=urlencode({"session": self.broker.run, "profile": firefox.connection_id}))
-        firefox_involved = any(p.browser == "Firefox" for p in profiles)
+        self.broker.wait_ready([p.browser for p in profiles])
         for profile in profiles:
             self.bridge_info[profile.browser] = self.broker.rpc(profile.browser, "ping")
-            if firefox_involved and self.bridge_info[profile.browser].get("crossBrowserVersion") != 1:
-                raise MigrationError(f"请重新加载 {profile.browser} 的 0.3.0 扩展后重试 Firefox 互传。")
 
     def _cleanup_stale(self):
         tmp = RUNTIME / "tmp"
@@ -181,7 +152,7 @@ class Engine:
         if not items or not set(items) <= set(ITEMS):
             raise MigrationError("至少选择一个有效迁移项目。")
         if not set(items) <= set(supported_items(source.browser, target.browser)):
-            raise MigrationError("Firefox 本版仅支持收藏夹和 Cookie 互传，暂不支持历史、地址与联系方式。")
+            raise MigrationError("浏览器不受支持。")
         if bookmarks_mode not in {"bar", "archive"}:
             raise MigrationError("收藏夹模式不受支持。")
         report = {"version": 2, "direction": f"{source.browser} → {target.browser}", "bookmarks_mode": bookmarks_mode,
@@ -298,10 +269,9 @@ class Engine:
         with RunLock():
             backup = Backup.load(directory)
             target = Profile.from_dict(backup.manifest["target"])
-            extra = (" Firefox 收藏夹与历史共用 places.sqlite，恢复该文件也会撤回备份后的相关历史变化。"
-                     if target.browser == "Firefox" and "places.sqlite" in backup.manifest["files"] else "")
+            extra = ""
             if {"Login Data", "Login Data For Account", "logins.json", "key4.db"} & set(backup.manifest["files"]):
-                extra += " 此旧版备份包含密码文件，恢复时也会回退这些文件。"
+                extra = " 此旧版备份包含密码文件，恢复时也会回退这些文件。"
             self.ask("restore", "将恢复此备份中的目标本地数据；备份之后的相关修改会被撤回。当前数据会先另存备份。"
                      " 已同步到云端的修改不能保证撤销。" + extra, target=target.to_dict(), directory=str(directory))
             cookies = backup.read_cookies()  # Check DPAPI before any changes.

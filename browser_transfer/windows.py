@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ctypes
-import configparser
 from ctypes import wintypes
 import json
 import os
@@ -13,9 +12,8 @@ from pathlib import Path
 from .models import BROWSERS, MigrationError, Profile
 
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
-BROWSER_IMAGES = {"Edge": "msedge.exe", "Chrome": "chrome.exe", "Firefox": "firefox.exe"}
-EXTENSION_PAGES = {"Edge": "edge://extensions", "Chrome": "chrome://extensions",
-                   "Firefox": "about:debugging#/runtime/this-firefox"}
+BROWSER_IMAGES = {"Edge": "msedge.exe", "Chrome": "chrome.exe"}
+EXTENSION_PAGES = {"Edge": "edge://extensions", "Chrome": "chrome://extensions"}
 
 
 def discover() -> dict[str, list[Profile]]:
@@ -48,44 +46,6 @@ def discover() -> dict[str, list[Profile]]:
                 info = names.get(path.name, {})
                 result[kind].append(Profile(kind, root, path.name, exe,
                                            info.get("name", path.name)))
-    firefox_root = Path(os.environ.get("APPDATA", "")) / "Mozilla/Firefox"
-    firefox_candidates = [pf / "Mozilla Firefox/firefox.exe", pf86 / "Mozilla Firefox/firefox.exe",
-                          base / "Mozilla Firefox/firefox.exe"]
-    firefox_exe = next((p for p in firefox_candidates if p.is_file()), None)
-    found = {}
-    ini = configparser.ConfigParser(interpolation=None)
-    try:
-        ini.read(firefox_root / "profiles.ini", encoding="utf-8-sig")
-        default_paths = {ini.get(section, "Default", fallback="") for section in ini.sections()
-                         if section.startswith("Install")}
-        for section in ini.sections():
-            if not section.startswith("Profile"):
-                continue
-            raw = ini.get(section, "Path", fallback="")
-            if not raw:
-                continue
-            path = Path(raw)
-            if ini.get(section, "IsRelative", fallback="1") == "1":
-                path = firefox_root / path
-            elif not path.is_absolute():
-                continue
-            path = path.resolve()
-            if not path.is_dir():
-                continue
-            default = raw in default_paths or ini.get(section, "Default", fallback="0") == "1"
-            found[str(path).casefold()] = (Profile("Firefox", path.parent, path.name, firefox_exe,
-                                                  ini.get(section, "Name", fallback=path.name)), default)
-    except (OSError, UnicodeError, configparser.Error):
-        pass
-    folder = firefox_root / "Profiles"
-    if folder.is_dir():
-        for path in folder.iterdir():
-            if path.is_dir() and (path / "places.sqlite").is_file():
-                path = path.resolve()
-                found.setdefault(str(path).casefold(),
-                                 (Profile("Firefox", path.parent, path.name, firefox_exe, path.name), False))
-    result["Firefox"] = [profile for profile, _ in sorted(found.values(),
-                          key=lambda pair: (not pair[1], pair[0].display_name.casefold(), str(pair[0].path)))]
     return result
 
 
@@ -245,11 +205,8 @@ def assert_closed(*profiles: Profile) -> None:
 def launch(profile: Profile, url: str | None = None) -> None:
     if not profile.executable or not profile.executable.is_file():
         raise MigrationError(f"找不到 {profile.browser} 可执行文件。")
-    if profile.browser == "Firefox":
-        args = [str(profile.executable), "-no-remote", "-profile", str(profile.path.resolve())]
-    else:
-        args = [str(profile.executable), f"--user-data-dir={profile.user_data}",
-                f"--profile-directory={profile.directory}"]
+    args = [str(profile.executable), f"--user-data-dir={profile.user_data}",
+            f"--profile-directory={profile.directory}"]
     if url:
         args.append(url)
     subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

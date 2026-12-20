@@ -6,19 +6,9 @@ let port = null;
 let serial = Promise.resolve();
 
 function connectDesktop() {
-  if (BROWSER_KIND === "Firefox") {
-    const input = document.getElementById("connection").value.trim().replace(/^\?/, "");
-    if (input) {
-      const supplied = new URLSearchParams(input);
-      params.set("session", supplied.get("session") || "");
-      params.set("profile", supplied.get("profile") || "");
-    }
-  }
   const run = params.get("session"), profile = params.get("profile");
-  if (!run || !profile || (BROWSER_KIND === "Firefox" &&
-      (!/^[a-f0-9]{32}$/.test(run) || !/^[a-f0-9]{64}$/.test(profile)))) {
-    statusNode.textContent = BROWSER_KIND === "Firefox" ? "请粘贴桌面工具提供的连接参数，然后点击连接当前任务。" :
-      "请从桌面工具开始迁移；它会自动打开对应配置的连接页面。";
+  if (!run || !profile) {
+    statusNode.textContent = "请从桌面工具开始迁移；它会自动打开对应配置的连接页面。";
     return;
   }
   if (port) { port.disconnect(); port = null; }
@@ -56,8 +46,4 @@ function connectDesktop() {
   statusNode.textContent = `${BROWSER_KIND} 正在连接桌面工具…`;
 }
 document.getElementById("retry").addEventListener("click", connectDesktop);
-if (BROWSER_KIND === "Firefox") {
-  document.getElementById("firefox-connect").hidden = false;
-  document.getElementById("connect").addEventListener("click", connectDesktop);
-}
 connectDesktop();

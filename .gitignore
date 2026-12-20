@@ -21,6 +21,9 @@ tmp/
 *.sqlite
 *.sqlite3
 *.sqlite-*
+*.bak
+*.tmp
+*.tmp.*
 
 # Local credentials and environment files
 .env
@@ -36,6 +39,17 @@ node_modules/
 dist/
 build/
 *.egg-info/
+*.zip
+*.7z
+*.tar.gz
+*.exe
+*.msi
+*.crx
+*.xpi
+
+# Retired Firefox extension artefacts
+extensions/firefox/
+extensions/firefox-background.js
 
 # Editor and operating system files
 .idea/

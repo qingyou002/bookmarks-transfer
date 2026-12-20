@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const path = require("node:path");
 const {webcrypto} = require("node:crypto");
 
-function fakeBrowser() {
+function fakeBrowser(kind = "Edge") {
   let next = 10;
   const storage = {};
   const nodes = new Map([
@@ -90,12 +90,13 @@ function fakeBrowser() {
       },
     },
   };
-  const context = vm.createContext({chrome, crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array,
-    URL, Map, Set, Date, JSON, Boolean, Object, console, BROWSER_KIND: "Edge", btoa, atob});
+  const context = vm.createContext({
+    get chrome() { return chrome; }, crypto: webcrypto, TextEncoder, TextDecoder, Uint8Array,
+    URL, Map, Set, Date, JSON, Boolean, Object, console, BROWSER_KIND: kind, btoa, atob});
   for (const file of ["protocol.js", "operations.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "../extensions/common", file), "utf8"), context);
   }
-  return {context, nodes, cookies, storage};
+  return {chrome, context, nodes, cookies, storage};
 }
 
 async function main() {
@@ -138,6 +139,19 @@ async function main() {
     {...base, session: false, expirationDate: 1, name: "expired"}]});
   assert.equal(failures.counts.failed, 1);
   assert.equal(failures.counts.skipped, 1);
+  const chrome = fakeBrowser("Chrome"), chromeContext = chrome.context;
+  assert.equal(chromeContext.operationApi(), chrome.chrome);
+  assert.equal((await chromeContext.operate("ping", {})).browser, "Chrome");
+  assert.equal((await chromeContext.exportBookmarkBars()).bars.length, 1);
+  const separated = {type: "separator"};
+  await assert.rejects(chromeContext.operate("bookmarks_bar_apply", {barId: "1", expected: "x",
+    tree: [{key: "k", ...separated}]}));
+  assert.equal((await chromeContext.importBookmarks({namespace, sourceBrowser: "Edge",
+    tree: [{id: "0", children: [{id: "1", children: [separated, {id: "8", title: "ok", url: "https://ok.invalid/"}]}]}]})).counts,
+    {added: 2, updated: 0, skipped: 1, failed: 1});
+  const current = await chromeContext.exportCookies();
+  assert.equal(current.unsupported, 0);
+  assert.equal((await chromeContext.importCookies({cookies: [{...base, storeId: "firefox-default"}]})).counts.skipped, 1);
   const messages = c.wireFrames({value: "中文🙂".repeat(100000)});
   const receiver = vm.runInContext("new WireAssembler()", c);
   let value;
